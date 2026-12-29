@@ -73,3 +73,5 @@ java -cp ".\dist\skill-audit.jar;.\build\tests" skillaudit.SkillAuditGuiSmokeTes
 ## 分享与许可
 
 源码包按独立 GitHub 仓库整理，桌面包包含可执行 JAR。未自动上传 GitHub，远程工作流与其他电脑运行尚未独立验收。尚未选择开源许可证。
+
+
