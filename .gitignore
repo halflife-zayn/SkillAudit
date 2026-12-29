@@ -1,0 +1,11 @@
+/build/
+/dist/
+/reports/
+*.class
+*.log
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
