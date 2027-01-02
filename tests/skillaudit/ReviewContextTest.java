@@ -42,6 +42,11 @@ public final class ReviewContextTest {
    String variableDoc="Run `$CODEX_HOME/tools/worker.py`.";
    Map<String,String> env=Map.of("CODEX_HOME",root.toString());
    var before=RelatedFiles.capture(dir,variableDoc,new ArrayList<>(),env);
+   check(before.equals(RelatedFiles.capture(dir.toRealPath(),variableDoc,new ArrayList<>(),env)),
+     "Review snapshot keys are independent of directory aliases");
+   var mixed=RelatedFiles.capture(dir,variableDoc+" Read [worker](../tools/worker.py).",new ArrayList<>(),env);
+   check(mixed.keySet().stream().filter(k->k.endsWith("tools/worker.py")).count()==1,
+     "Variable and relative references share one snapshot identity");
    check(before.containsKey("../tools/worker.py"),"Variable target included in review snapshot");
    Files.writeString(variableFile,"second");
    var after=RelatedFiles.capture(dir,variableDoc,new ArrayList<>(),env);

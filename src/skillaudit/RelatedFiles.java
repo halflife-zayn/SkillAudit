@@ -14,7 +14,9 @@ final class RelatedFiles {
         return capture(directory, text, findings, System.getenv());
     }
     static Map<String,String> capture(Path directory, String text, List<Finding> findings, Map<String,String> environment) {
-        Path root=directory.toAbsolutePath().normalize();
+        // Variable resolution returns real paths. Use the same identity for the
+        // snapshot root so Windows 8.3 aliases do not change relative keys.
+        Path root=snapshotRoot(directory);
         Map<String,String> result=new TreeMap<>();
         Set<Path> files=new TreeSet<>();
         boolean[] incomplete={false};
@@ -106,6 +108,13 @@ final class RelatedFiles {
         }
         result.put("!schema","1");
         return Map.copyOf(result);
+    }
+    private static Path snapshotRoot(Path directory) {
+        try { return directory.toRealPath(); }
+        catch (IOException | SecurityException ex) {
+            // Enumeration below records unavailable roots as incomplete coverage.
+            return directory.toAbsolutePath().normalize();
+        }
     }
     private static boolean relevant(Path file) {
         return RulePatterns.SOURCE_EXTENSIONS.contains(SkillPaths.extension(file))
