@@ -26,6 +26,30 @@ public final class PathFeedbackTest {
    Files.writeString(dir.resolve(".codex/skills/playwright/scripts/playwright_cli.sh"), "echo test");
    check(PathReferences.variableStatus(known, "${CODEX_HOME:-$HOME/.codex}", dir, Map.of("HOME", dir.toString())).equals("exists"), "Documented default within boundary resolves");
    check(PathReferences.variableStatus(known, "", dir, Map.of("HOME", dir.toString())).equals("unverified"), "Undeclared default is not assumed");
+   check(PathReferences.variableStatus("$CODEX_HOME/../../outside.py", "", dir, Map.of("CODEX_HOME", dir.resolve("codex").toString())).equals("unverified"), "Variable traversal outside project remains unverified");
+   if (System.getProperty("os.name").startsWith("Windows")) {
+    Path longDirectory = Files.createDirectories(dir.resolve("long directory for alias regression"));
+    Files.writeString(longDirectory.resolve("worker.py"), "print('test')");
+    Files.createDirectories(longDirectory.resolve(".codex"));
+    Files.writeString(longDirectory.resolve(".codex/worker.py"), "print('default')");
+    ProcessBuilder builder = new ProcessBuilder("powershell.exe", "-NoProfile", "-Command",
+      "$f=New-Object -ComObject Scripting.FileSystemObject; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($f.GetFolder($env:SKILLAUDIT_ALIAS_TEST).ShortPath))");
+    builder.environment().put("SKILLAUDIT_ALIAS_TEST", longDirectory.toString());
+    Process process = builder.redirectErrorStream(true).start();
+    String encoded = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
+    if (process.waitFor() != 0) throw new AssertionError("Cannot query Windows alias: " + encoded);
+    Path alias = Path.of(new String(Base64.getDecoder().decode(encoded), java.nio.charset.StandardCharsets.UTF_8));
+    if (!alias.equals(longDirectory.toRealPath())) {
+     check(PathReferences.variableStatus("$CODEX_HOME/worker.py", "", dir, Map.of("CODEX_HOME", alias.toString())).equals("exists"), "Windows short alias resolves existing target");
+     check(PathReferences.variableStatus("$CODEX_HOME/missing/worker.py", "", dir, Map.of("CODEX_HOME", alias.toString())).equals("missing"), "Windows short alias resolves missing target");
+     check(PathReferences.variableStatus("$CODEX_HOME/worker.py", "${CODEX_HOME:-$HOME/.codex}", dir, Map.of("HOME", alias.toString())).equals("exists"), "Windows short HOME fallback resolves existing target");
+     check(Objects.equals(PathReferences.resolveVariable("$CODEX_HOME/worker.py", "", dir, Map.of("CODEX_HOME", alias.toString())).path(), longDirectory.resolve("worker.py").toRealPath()), "Windows alias returns canonical target for review context");
+     check(Objects.equals(PathReferences.resolveVariable("$CODEX_HOME/missing/worker.py", "", dir, Map.of("CODEX_HOME", alias.toString())).path(), longDirectory.toRealPath().resolve("missing/worker.py")), "Windows missing alias returns canonical ancestor and suffix");
+     System.out.println("Windows short-path alias checks executed.");
+    } else {
+     System.out.println("Windows short-path alias checks skipped: no distinct 8.3 alias available.");
+    }
+   }
    for(String body:List.of(
     "Advertise exactly one valid statusline entrypoint per tool in `tools/list`. Use the stable server and tool names for the saved selection.",
     "When choosing between wikilinks and Markdown links: use `[[wikilinks]]` for notes and `[text](url)` for external URLs only.",

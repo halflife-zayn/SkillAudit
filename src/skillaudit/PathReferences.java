@@ -28,12 +28,15 @@ final class PathReferences {
             if (value == null || value.isBlank()) return new VariableResolution("unverified", null);
             Path boundary = SkillPaths.findProjectRoot(skillDir).toRealPath();
             Path candidate = Path.of(value).resolve(variable.group(3)).toAbsolutePath().normalize();
-            if (!candidate.startsWith(boundary)) return new VariableResolution("unverified", null);
+            // Resolve both sides before comparing Windows short-path aliases.
+            // Missing targets inherit the real path of their nearest existing ancestor.
             Path ancestor = candidate;
             while (ancestor != null && !Files.exists(ancestor)) ancestor = ancestor.getParent();
-            if (ancestor == null || !ancestor.toRealPath().startsWith(boundary)) return new VariableResolution("unverified", null);
-            if (Files.isRegularFile(candidate) && Files.isReadable(candidate)) return new VariableResolution("exists", candidate);
-            if (Files.notExists(candidate)) return new VariableResolution("missing", candidate);
+            if (ancestor == null) return new VariableResolution("unverified", null);
+            Path resolved = ancestor.toRealPath().resolve(ancestor.relativize(candidate)).normalize();
+            if (!resolved.startsWith(boundary)) return new VariableResolution("unverified", null);
+            if (Files.isRegularFile(resolved) && Files.isReadable(resolved)) return new VariableResolution("exists", resolved);
+            if (Files.notExists(resolved)) return new VariableResolution("missing", resolved);
         } catch (IOException | SecurityException | InvalidPathException ignored) { }
         return new VariableResolution("unverified", null);
     }
