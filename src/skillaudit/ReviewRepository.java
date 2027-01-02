@@ -9,7 +9,19 @@ import java.util.*;
 final class ReviewRepository {
     static ReviewState reviewFor(SkillFile result, Finding finding) {
         String key = reviewKey(result.path(), finding.id(), finding.evidence());
-        return resolveReview(result.reviews().get(key), result.documentHash());
+        return resolveReview(result.reviews().get(key), result.documentHash(), result.relatedFiles());
+    }
+
+    static ReviewState resolveReview(ReviewState review, String hash, Map<String,String> current) {
+        ReviewState resolved = resolveReview(review, hash);
+        if (review == null || review.verdict().isBlank()) return resolved;
+        if (current.equals(review.relatedFiles()) && (!current.containsKey("!coverage") || review.verdict().equals("needs_context"))) return resolved;
+        Set<String> changed = new TreeSet<>();
+        changed.addAll(current.keySet()); changed.addAll(review.relatedFiles().keySet());
+        changed.removeIf(path -> Objects.equals(current.get(path), review.relatedFiles().get(path)) || path.startsWith("!"));
+        String details = String.join("、", changed.stream().limit(12).toList());
+        String note = "关联文件变化或摘要信息不完整，历史结论待确认。" + (details.isBlank() ? "请重扫关联文件。" : "涉及文件 " + details + (changed.size() > 12 ? " 等" : "") + "。");
+        return new ReviewState("needs_context", note + resolved.reason(), resolved.followUp(), hash, AuditConfig.RULE_VERSION, current);
     }
 
     static ReviewState resolveReview(ReviewState review, String hash) {
@@ -46,10 +58,24 @@ final class ReviewRepository {
             String verdict = TextFormats.csvCell(row, columns, "review_verdict").trim().toLowerCase(Locale.ROOT).replace('-', '_');
             if (!verdict.isEmpty() && !Set.of("valid", "false_positive", "needs_context").contains(verdict))
                 throw new IllegalArgumentException("Invalid review_verdict on CSV row " + (i + 1) + ": " + verdict);
-            result.put(key, new ReviewState(verdict, TextFormats.csvCell(row, columns, "review_reason"), TextFormats.csvCell(row, columns, "follow_up"),
-                TextFormats.csvCell(row, columns, "document_hash"), TextFormats.csvCell(row, columns, "rule_version")));
+            String reason = restoreOriginal(row, columns, "review_reason", "reason_original_base64");
+            String followUp = restoreOriginal(row, columns, "follow_up", "follow_up_original_base64");
+            if (result.containsKey(key)) throw new IllegalArgumentException("Duplicate review key on CSV row " + (i + 1));
+            result.put(key, new ReviewState(verdict, reason, followUp,
+                TextFormats.csvCell(row, columns, "document_hash"), TextFormats.csvCell(row, columns, "rule_version"), RelatedFiles.decode(TextFormats.csvCell(row, columns, "related_files"))));
         }
         return result;
+    }
+
+    private static String restoreOriginal(List<String> row, Map<String,Integer> columns, String field, String originalField) {
+        String visible = TextFormats.csvCell(row, columns, field);
+        String encoded = TextFormats.csvCell(row, columns, originalField);
+        if (encoded.isEmpty()) return visible;
+        try {
+            String original = new String(Base64.getDecoder().decode(encoded), java.nio.charset.StandardCharsets.UTF_8);
+            String guarded = original.matches("(?s)^(?:[\\s]*[=+@-]|[\\t\\r\\n]).*") ? "'" + original : original;
+            return visible.equals(guarded) ? original : visible;
+        } catch (IllegalArgumentException invalid) { return visible; }
     }
 
     static String reviewStatistics(Path path) throws IOException {

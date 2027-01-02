@@ -18,6 +18,7 @@ public final class SkillAudit {
     static void run(String[] args) throws IOException {
         if (args.length == 0 || Arrays.asList(args).contains("--help")) { usage(); return; }
         if (Arrays.asList(args).contains("--self-test")) { ScannerSelfTest.selfTest(); return; }
+        if (args.length == 1 && args[0].equals("--list-agent-rules")) { System.out.print(AgentRiskCatalog.markdown()); return; }
         Path input = null, output = null;
         Path applyReviews = null, reviewStats = null;
         String format = "md";
@@ -59,9 +60,12 @@ public final class SkillAudit {
               java -cp dist/skill-audit.jar SkillAudit <SKILL.md|directory> [--format md|json|csv] [--out report] [--apply-reviews reviewed.csv] [--strict]
               java -cp dist/skill-audit.jar SkillAudit --review-stats reviewed.csv
               java -cp dist/skill-audit.jar SkillAudit --self-test
+              java -cp dist/skill-audit.jar SkillAudit --list-agent-rules
 
             A directory is scanned recursively for files named SKILL.md.
             Source files beside each skill are checked for documented script references and capability signals.
+            Agent-threat checks also inspect local reference documents and configuration within bounded limits.
+            --list-agent-rules lists the implemented threat signatures and their input surfaces.
             CSV reports include stable review keys and reviewer verdict/reason/follow-up columns.
             --apply-reviews carries matching decisions into the selected report format.
             --review-stats reports reviewed counts and false-positive rates by rule.

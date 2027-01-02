@@ -5,6 +5,56 @@ import java.util.*;
 /** Markdown 元数据与文本位置辅助方法。 */
 final class MarkdownSupport {
     private MarkdownSupport() {}
+    /** Marks fences and their contents, preserving original line indexes. */
+    static boolean[] fencedLines(String[] lines) {
+        boolean[] result = new boolean[lines.length];
+        String[] languages = fencedLanguages(lines);
+        for (int i = 0; i < lines.length; i++) result[i] = languages[i] != null;
+        return result;
+    }
+
+    static String[] fencedLanguages(String[] lines) {
+        String[] result = new String[lines.length];
+        char fence = 0; int length = 0;
+        String language = "";
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].stripLeading();
+            char marker = line.isEmpty() ? 0 : line.charAt(0);
+            int count = 0;
+            if (marker == '`' || marker == '~')
+                while (count < line.length() && line.charAt(count) == marker) count++;
+            if (fence != 0) {
+                result[i] = language;
+                if (marker == fence && count >= length && line.substring(count).isBlank()) fence = 0;
+            } else if (count >= 3 && (marker != '`' || !line.substring(count).contains("`"))) {
+                fence = marker; length = count;
+                language = line.substring(count).strip().split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+                result[i] = language;
+            }
+        }
+        return result;
+    }
+
+    static boolean[] executableFenceLines(String[] lines) {
+        String[] languages = fencedLanguages(lines);
+        boolean[] result = new boolean[lines.length];
+        for (int i = 0; i < result.length; i++) result[i] = executableFenceLanguage(languages[i]);
+        return result;
+    }
+
+    static boolean executableFenceLanguage(String language) {
+        return language != null && Set.of("bash", "sh", "shell", "zsh", "fish", "powershell", "pwsh", "ps1",
+            "python", "python3", "py", "javascript", "js", "typescript", "ts").contains(language);
+    }
+
+    static boolean explicitlyNonExecutableFence(String[] lines, int index, String language) {
+        if (!executableFenceLanguage(language)) return false;
+        for (int i = Math.max(0, index - 4); i < index; i++)
+            if (lines[i].matches("(?i).*\\b(?:example only|do not execute|not executable|dry[- ]run only|illustrative only)\\b.*")
+                || lines[i].matches(".*(?:仅供示例|示例代码|不要执行|请勿执行|不可执行|仅演练).*")) return true;
+        return false;
+    }
+
     static String frontmatterDescription(String frontmatter) {
         String[] rows = frontmatter.split("\\R", -1);
         StringBuilder value = new StringBuilder();
@@ -52,6 +102,29 @@ final class MarkdownSupport {
     }
 
     static String slug(String value) { return value.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "-").replaceAll("^-|-$", ""); }
+
+    static boolean hasAnchor(String markdown, String anchor) {
+        String wanted = anchor.toLowerCase(Locale.ROOT);
+        String[] lines = markdown.split("\\R", -1);
+        Set<String> anchors = new HashSet<>();
+        Map<String, Integer> duplicates = new HashMap<>();
+        boolean[] fences = fencedLines(lines);
+        for (int i = 0; i < lines.length; i++) {
+            if (fences[i]) continue;
+            String line = lines[i].strip();
+            var html = java.util.regex.Pattern.compile("(?i)<(?:a|h[1-6])\\b[^>]*\\b(?:id|name)=[\"']([^\"']+)[\"']").matcher(line);
+            while (html.find()) anchors.add(html.group(1).toLowerCase(Locale.ROOT));
+            var explicit = java.util.regex.Pattern.compile("\\{#([^}]+)}").matcher(line);
+            while (explicit.find()) if (explicit.group(1).equalsIgnoreCase(anchor)) return true;
+            var heading = java.util.regex.Pattern.compile("^#{1,6}\\s+(.+?)\\s*#*\\s*$").matcher(line);
+            if (!heading.find()) continue;
+            String value = heading.group(1).replaceAll("`([^`]*)`", "$1").replaceAll("\\[([^]]+)]\\([^)]*\\)", "$1")
+                .replaceAll("<[^>]+>", "").replaceAll("[^\\p{L}\\p{N}_ -]", "").strip().replaceAll("\\s+", "-").toLowerCase(Locale.ROOT);
+            int duplicate = duplicates.merge(value, 1, Integer::sum) - 1;
+            anchors.add(duplicate == 0 ? value : value + "-" + duplicate);
+        }
+        return anchors.contains(wanted);
+    }
 
     static int bodyStartLine(String text) {
         if (text.startsWith("\uFEFF")) text = text.substring(1);

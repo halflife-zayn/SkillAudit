@@ -88,7 +88,7 @@ public final class SkillAuditReliabilityTest {
             List<SkillFile> scanned = new ScanService().scan(batch, Map.of());
             check(scanned.size() == 3 && ScanService.incompleteCount(scanned) == 2, "Bad and oversized files must not abort a batch");
             check(scanned.stream().anyMatch(f -> f.path().equals(good) && !f.documentHash().isEmpty()), "Valid document must still be audited");
-            check(new JsonReportWriter().write(scanned).contains("\"scan_status\": \"partial\"") && new MarkdownReportWriter().write(scanned).contains("Scan status: partial"), "Reports must disclose partial scans");
+            check(new JsonReportWriter().write(scanned).contains("\"scan_status\": \"partial\"") && new MarkdownReportWriter().write(scanned).contains("扫描状态为 partial"), "Reports must disclose partial scans");
             boolean bounded = false;
             try { AuditFiles.readBounded(good, 1); } catch (IOException expected) { bounded = true; }
             check(bounded, "Bounded reader must reject over-limit input");
@@ -100,9 +100,12 @@ public final class SkillAuditReliabilityTest {
             Files.writeString(good, HEADER + "Delete old files.\nStop on error.\n");
             check(runCli(good.toString(), "--strict") == 2, "Strict high-risk scan should still return code 2");
             Path budgets = Files.createDirectory(root.resolve("budgets"));
-            String large = HEADER + "#" + "x".repeat(AuditConfig.MAX_SKILL_BYTES - HEADER.length() - 1);
+            // Keep this a byte-budget test, independent of the threat check's long-line limit.
+            String padding = "#" + "x".repeat(4000) + "\n";
+            String large = HEADER + padding.repeat(AuditConfig.MAX_SKILL_BYTES / padding.length() + 1)
+                .substring(0, AuditConfig.MAX_SKILL_BYTES - HEADER.length());
             for (int i = 0; i < 17; i++) Files.writeString(Files.createDirectory(budgets.resolve(String.format(Locale.ROOT, "%02d", i))).resolve("SKILL.md"), large);
-            List<SkillFile> budgetResults = new ScanService().scan(budgets, Map.of());
+            List<SkillFile> budgetResults = new ScanService(new AuditEngine(List.of())).scan(budgets, Map.of());
             check(ScanService.incompleteCount(budgetResults) == 1 && budgetResults.getLast().findings().getFirst().id().equals("SCAN-BUDGET-LIMIT"), "Batch budget should produce a visible skipped-file record");
 
             Path output = root.resolve("report.md");

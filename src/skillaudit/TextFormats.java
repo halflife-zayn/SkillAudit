@@ -65,5 +65,5 @@ final class TextFormats {
         return escaped.append('"').toString();
     }
 
-    static String md(String s) { return s.replace("|", "\\|").replace("\n", " "); }
+    static String md(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("`", "&#96;").replace("|", "\\|").replace("\r", " ").replace("\n", " "); }
 }

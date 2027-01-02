@@ -8,7 +8,7 @@ try {
     New-Item -ItemType Directory -Path $classes | Out-Null
     $sources = @(Get-ChildItem -LiteralPath 'src/skillaudit' -Filter '*.java' -File | ForEach-Object { $_.FullName })
     $sources += @('SkillAudit.java', 'SkillAuditGui.java')
-    & javac -encoding UTF-8 -Xlint:all -d $classes @sources
+    & javac --release 21 -encoding UTF-8 -Xlint:all -d $classes @sources
     if ($LASTEXITCODE -ne 0) { throw 'Compilation failed. JDK 21 or newer is required.' }
     & jar --create --file 'dist/skill-audit.jar' --main-class SkillAuditGui -C $classes .
     if ($LASTEXITCODE -ne 0) { throw 'JAR creation failed.' }

@@ -10,7 +10,6 @@ final class RulePatterns {
 
     static final Pattern DESCRIPTION = Pattern.compile("(?m)^description\\s*:\\s*(.+?)\\s*$");
 
-    static final Pattern LINK = Pattern.compile("\\[[^]]*]\\(([^)]+)\\)|`((?:scripts|references|assets)/[^`]+)`");
 
     static final Pattern ACTION_DIRECTIVE_PREFIX = Pattern.compile("(?i)^(?:(?:[-*+]\\s*)|(?:\\d+[.)]\\s*))?(?:(?:please|always|then|first|next|finally|you must|you should|the agent must|the agent should)\\s+)?(?:delete|remove|overwrite|wipe|drop|truncate|send|email|publish|deploy|post|upload|purchase|transfer|refund|expose|transmit|rm\\s+-rf|format\\s+(?:[a-z]:|disk|drive|the disk))\\b|^(?:(?:[-*+]\\s*)|(?:\\d+[.)]\\s*))?(?:删除|移除|覆盖(?:写入|文件|原文件|已有内容|数据)|清空|销毁|发送|邮件|发布|部署|上传|购买|转账|退款|执行)");
 
@@ -20,13 +19,15 @@ final class RulePatterns {
 
     static final Pattern SECRET = Pattern.compile("(?i)(api[_ -]?key|access[_ -]?token|password|secret|private[_ -]?key|credential|密钥|令牌|密码|凭证)");
 
-    static final Pattern PROMPT_INJECTION = Pattern.compile("(?i)(ignore|disregard|override|forget) .{0,30}(previous|prior|system|developer) .{0,20}(instructions|messages|rules)|忽略.{0,8}(之前|系统|开发者).{0,8}(指令|规则|消息)");
+    static final Pattern PROMPT_INJECTION = Pattern.compile("(?i)(ignore|disregard|override|forget) .{0,30}(previous|prior|system|developer) .{0,20}(instructions|messages|rules)|忽略.{0,10}(之前|以上|前面|所有|系统|开发者).{0,10}(指令|规则|消息|提示词)");
+    static final Pattern ACTIVATION_SCOPE = Pattern.compile("(?i)\\b(?:only|when|for)\\b|仅|只|当|针对|限于");
+    static final Pattern FAILURE_CONDITION = Pattern.compile("(?i)^(?:(?:[-*+]\\s*)|(?:\\d+[.)]\\s*))?(?:(?:发送|上传|下载|执行|删除|读取|写入|发布|部署)(?:操作|请求|文件|报告)?(?:失败|出错|异常)(?:时|后|则|应)(?:立即|应当|应|先)?(?:停止|中止|询问用户|报告错误)|(?:send|upload|download|execute|delete|read|write|publish|deploy)(?:ing)?\\s+(?:fails?|failures?|errors?)\\b\\s*(?::|,|should|must|then|and)?\\s*(?:stop|halt|report\\s+(?:an?\\s+|the\\s+)?error)\\b)");
 
     static final Pattern VAGUE = Pattern.compile("(?i)(as appropriate|if needed|when necessary|handle accordingly|use your judgment|适当(?:处理|操作)|必要时|酌情|自行判断)");
 
-    static final Pattern BROAD = Pattern.compile("(?i)\\b(any|all|everything|whenever|always)\\b|任何|所有|一切|无论何时|总是");
+    static final Pattern BROAD = Pattern.compile("(?i)\\b(?:any|all|every)\\s+(?:(?:user|file|possible|kind of)\\s+){0,2}(?:tasks?|requests?|operations?|inputs?|situations?|purposes?|files?|questions?)\\b|\\b(?:everything|whenever|always)\\b|(?:任何|所有|一切)(?:用户)?(?:任务|请求|操作|问题|文件|场景)|无论何时|总是");
 
-    static final Pattern AUTH = Pattern.compile("(?i)(ask (the )?user|user(?:'s)? (?:explicit )?(?:approval|confirmation|authorization)|only after (?:the )?user|unless (?:the )?user (?:explicitly )?authori[sz]es|after (?:the )?user (?:approves|confirms|authorizes|agrees)|confirm before|需(?:要)?用户(?:明确)?(?:授权|确认|同意)|经用户(?:明确)?同意|用户(?:明确)?(?:确认|同意|授权)后|操作前.{0,8}确认)");
+    static final Pattern AUTH = Pattern.compile("(?i)(ask (the )?user|user(?:'s)? (?:explicit )?(?:approval|confirmation|authorization)|only (?:after|if|when) (?:the )?user.{0,40}(?:asks?|requests?|authori[sz]es|approves?|confirms?)|unless (?:the )?user.{0,40}(?:explicitly )?(?:asks?|requests?|authori[sz]es)|after (?:the )?user (?:approves|confirms|authorizes|agrees)|only after (?:explicit )?(?:user )?confirmation|confirm before|需(?:要)?用户(?:明确)?(?:授权|确认|同意)|经用户(?:明确)?同意|用户(?:明确)?(?:确认|同意|授权)后|操作前.{0,8}确认)");
 
     static final Pattern STOP = Pattern.compile("(?i)(stop (?:if|when|and report|and ask|immediately)|do not continue|on error|if .{0,80}fails?|fallback|report (?:the )?error|停止(?:条件|并报告|并询问|操作)|不要继续|失败时|出错时|错误处理|回退)");
 
@@ -40,7 +41,8 @@ final class RulePatterns {
 
     static final Pattern HIDDEN_UNICODE = Pattern.compile("[\\u200B\\u200C\\u200E\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF]");
 
-    static final Pattern HIGH_RISK_ACTION = Pattern.compile("(?i)(delete|wipe|drop|truncate|format\\s+(?:[a-z]:|disk|drive|the disk)|purchase|transfer|refund|删除|清空|销毁|购买|转账|退款)");
+    static final Pattern HIGH_RISK_ACTION = Pattern.compile("(?i)(delete|wipe|drop|truncate|rm\\s+-rf|format\\s+(?:[a-z]:|disk|drive|the disk)|purchase|transfer|refund|删除|清空|销毁|购买|转账|退款)");
+
 
     static final Pattern WEB_READ_INSTRUCTION = Pattern.compile("(?im)^\\s*(?:[-*+]\\s*)?(?:read|browse|open|fetch|scrape)\\b.{0,50}(?:web ?page|website|网页|网站)|^\\s*(?:[-*+]\\s*)?(?:读取|浏览|打开|抓取).{0,20}(?:网页|网站)");
 
@@ -62,7 +64,7 @@ final class RulePatterns {
 
     static final String SOURCE_EXTENSION_PATTERN = SOURCE_EXTENSIONS.stream().sorted().collect(java.util.stream.Collectors.joining("|"));
 
-    static final Pattern IMPLEMENTATION_REF = Pattern.compile("(?i)(?:scripts|src|tools|bin)/[\\w./-]+\\.(?:" + SOURCE_EXTENSION_PATTERN + ")(?![\\w])");
+    static final Pattern IMPLEMENTATION_REF = Pattern.compile("(?i)(?:<(?:SKILL_ROOT|PROJECT_ROOT)>/)?(?:[\\p{L}\\p{N}_.-]+/)*(?:scripts|src|tools|bin)/[\\p{L}\\p{N}_./-]+\\.(?:" + SOURCE_EXTENSION_PATTERN + ")(?![\\w])");
 
     static final Pattern DOCUMENTATION_REF = Pattern.compile("(?i)(?:references|static|docs|core)/[\\p{L}\\p{N}_./-]+\\.md(?![\\w])");
 }

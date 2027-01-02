@@ -29,4 +29,6 @@ GitHub Actions 会在 Windows 和 Linux 上编译并运行扫描器自检、可�
 
 ## 发布前的作者决定
 
-目前没有添加开源许可证。请根据你的分享意图选择许可证后再授予修改和再分发权利。当前扫描器版本为 0.4。
+目前没有添加开源许可证。请根据你的分享意图选择许可证后再授予修改和再分发权利。当前扫描器规则版本为 1.0。
+
+CLI 自检使用 `java -cp skill-audit.jar SkillAudit --self-test`。JAR 默认入口为 GUI，不要用 `java -jar skill-audit.jar --self-test` 执行命令行自检。

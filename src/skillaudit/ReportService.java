@@ -17,7 +17,25 @@ final class ReportService {
         return writer.write(results);
     }
     void save(Path output, String format, List<SkillFile> results) throws IOException {
-        AuditFiles.ensureOutputDoesNotOverwriteSkill(output, results.stream().map(SkillFile::path).toList());
-        AuditFiles.writeReport(output, render(format, results));
+        List<Path> inputs = new ArrayList<>();
+        for (SkillFile result : results) {
+            inputs.add(result.path());
+            inputs.addAll(result.scanInputs());
+            String incompleteRoot = result.relatedFiles().get("!input-root");
+            if (incompleteRoot != null && Files.exists(output) && output.toRealPath().startsWith(Path.of(incompleteRoot).toRealPath()))
+                throw new IllegalArgumentException("Cannot safely overwrite a file under an incompletely discovered scan root: " + output);
+            Path base = result.path().toAbsolutePath().normalize().getParent();
+            for (String path : result.relatedFiles().keySet()) if (!path.startsWith("!")) inputs.add(base.resolve(path).normalize());
+            if (result.relatedFiles().containsKey("!coverage") && Files.exists(output)) {
+                Path project = SkillPaths.findProjectRoot(base).toRealPath();
+                Path target = output.toRealPath();
+                if (target.startsWith(project)) throw new IllegalArgumentException("Cannot safely overwrite a file in a project with incomplete input coverage: " + output);
+            }
+        }
+        AuditFiles.ensureOutputDoesNotOverwriteSkill(output, inputs);
+        String content = render(format, results);
+        if (format.equals("csv") && content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > AuditConfig.MAX_REVIEW_BYTES)
+            throw new IOException("CSV exceeds the review import limit; export a smaller selection so the saved review can be restored.");
+        AuditFiles.writeReport(output, content);
     }
 }

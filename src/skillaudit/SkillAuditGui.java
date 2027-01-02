@@ -49,7 +49,7 @@ public final class SkillAuditGui {
     private boolean loadingReview;
     private boolean editorDirty;
 
-    private record Entry(Path file, Finding finding, String documentHash) {
+    private record Entry(Path file, Finding finding, String documentHash, Map<String,String> relatedFiles) {
         String key() { return ReviewRepository.reviewKey(file, finding.id(), finding.evidence()); }
     }
 
@@ -174,7 +174,8 @@ public final class SkillAuditGui {
         open.setEnabled(!busy && editing != null); table.setEnabled(!busy);
     }
     private void startScan() {
-        if (busy || !confirmDiscard()) return;
+        if (busy) return;
+        commitReview();
         final Path input;
         try { input = Path.of(path.getText().trim()).toAbsolutePath().normalize(); }
         catch (InvalidPathException e) { error(e); return; }
@@ -187,13 +188,17 @@ public final class SkillAuditGui {
                 try {
                     List<SkillFile> scanned = get();
                     editing = null; editorDirty = false;
-                    results = scanned; rows.clear(); reviews.clear();
-                    for (SkillFile result : results) for (Finding f : result.findings()) rows.add(new Entry(result.path(), f, result.documentHash()));
-                    dirty = false; model.fireTableDataChanged(); applyFilter();
+                    results = scanned; rows.clear();
+                    for (SkillFile result : results) for (Finding f : result.findings()) rows.add(new Entry(result.path(), f, result.documentHash(), result.relatedFiles()));
+                    model.fireTableDataChanged(); applyFilter();
                     long incomplete = ScanService.incompleteCount(results);
                     String message = incomplete == 0 ? "扫描完成，共检查 " + results.size() + " 个 Skill。"
-                        : "扫描部分完成，未完整检查 " + incomplete + " 个文件或目录。请切换“信息提示”查看原因。";
-                    detail.setText(message + "\n选择记录查看详情，复核完成后导出 CSV 保存。");
+                        : "扫描部分完成，受影响 Skill 或发现记录 " + incomplete + " 个，跳过文件总数可能未知。";
+                    StringBuilder coverage = new StringBuilder(message);
+                    for (SkillFile result : results) for (Finding finding : result.findings())
+                        if (finding.id().startsWith("SCAN-") || Set.of("IMPL-ERR", "IMPL-REF-UNREADABLE", "IMPL-SOURCE-SKIPPED").contains(finding.id()))
+                            coverage.append("\n").append(result.path()).append(" · ").append(finding.id()).append(" · ").append(finding.evidence());
+                    detail.setText(coverage + "\n选择记录查看详情，复核完成后导出 CSV 保存。");
                     setBusy(false, message);
                 } catch (Exception e) { setBusy(false, "扫描失败，原有结果已保留。"); error(e); }
             }
@@ -223,11 +228,11 @@ public final class SkillAuditGui {
     }
 
     private ReviewState entryReview(Entry entry) {
-        return ReviewRepository.resolveReview(reviews.get(entry.key()), entry.documentHash());
+        return ReviewRepository.resolveReview(reviews.get(entry.key()), entry.documentHash(), entry.relatedFiles());
     }
     private void commitReview() {
         if (editing == null || !editorDirty) return;
-        reviews.put(editing.key(), new ReviewState(VERDICTS[verdict.getSelectedIndex()], reason.getText().strip(), FOLLOW_UPS[followUp.getSelectedIndex()], editing.documentHash(), AuditConfig.RULE_VERSION));
+        reviews.put(editing.key(), new ReviewState(VERDICTS[verdict.getSelectedIndex()], reason.getText().strip(), FOLLOW_UPS[followUp.getSelectedIndex()], editing.documentHash(), AuditConfig.RULE_VERSION, editing.relatedFiles()));
         editorDirty = false; dirty = true;
         // Update only the edited row so that the selection and reason editor stay stable.
         int index = rows.indexOf(editing);
@@ -247,12 +252,12 @@ public final class SkillAuditGui {
             if (editing != null) {
                 Finding f = editing.finding();
                 detail.setText(title(f.id()) + "\n\n" + severity(f.severity()) + "    " + f.id()
-                    + "\n\n文档位置\n" + editing.file() + "\n第 " + f.line() + " 行"
+                    + "\n\nSkill 主文档\n" + editing.file() + "\n证据所在文件第 " + f.line() + " 行，关联文件路径见下方证据"
                     + "\n\n原文 / 源码证据\n" + f.evidence()
                     + "\n\n中文说明\n" + guidance(f.id())
                     + "\n\n规则原始说明\n" + f.risk()
                     + "\n\n规则原始建议\n" + f.recommendation()
-                    + "\n\n证据状态\n" + FindingClassification.coverageStatus(f.id())
+                    + "\n\n证据状态\n" + FindingClassification.coverageStatus(f)
                     + "\n\n规则匹配置信度 " + Math.round(f.confidence() * 100) + "%（不代表风险概率）");
                 detail.setCaretPosition(0);
             }
@@ -260,7 +265,7 @@ public final class SkillAuditGui {
     }
     private List<SkillFile> snapshot() {
         Map<String, ReviewState> copy = Map.copyOf(reviews);
-        return results.stream().map(r -> new SkillFile(r.path(), r.findings(), copy, r.documentHash())).toList();
+        return results.stream().map(r -> new SkillFile(r.path(), r.findings(), copy, r.documentHash(), r.relatedFiles(), r.scanInputs())).toList();
     }
     private void importReviews() {
         if (busy) return;
@@ -326,6 +331,7 @@ public final class SkillAuditGui {
         return switch (severity) { case CRITICAL -> "严重"; case HIGH -> "高风险"; case MEDIUM -> "中风险"; case LOW -> "低风险"; case INFO -> "信息"; };
     }
     private static String title(String id) {
+        if (id.startsWith("AGENT-")) return AgentRiskCatalog.title(id);
         if (id.startsWith("IMPL-MATCH-")) return "文档与源码均有能力信号";
         if (id.startsWith("IMPL-DOC-")) return "能力声明尚未从源码验证";
         if (id.startsWith("IMPL-CODE-")) return "源码能力尚未找到文档说明";
@@ -339,16 +345,23 @@ public final class SkillAuditGui {
             case "SIDE-001" -> "存在外部操作指令";
             case "AUTH-001" -> "未识别到授权边界";
             case "AUTH-002" -> "工具权限范围过宽";
+
             case "SEC-001" -> "可能暴露敏感信息";
             case "INJ-001" -> "疑似覆盖上级指令";
             case "INJ-002" -> "未说明网页内容信任边界";
             case "INJ-003" -> "发现不可见格式字符";
+            case "ENC-001" -> "已回退 GBK 编码，请核对原文";
             case "AMB-001" -> "操作条件含糊";
             case "FLOW-001" -> "未识别到失败处理";
             case "FLOW-002" -> "长文档缺少章节结构";
+            case "REF-CONTEXT", "IMPL-REF-CONTEXT" -> "非必需本地引用，需核对实际用途";
+            case "REF-PLACEHOLDER" -> "占位路径，运行前需替换";
+            case "REF-ANCHOR-MISSING" -> "Markdown 锚点不存在";
+            case "IMPL-EXTERNAL-DEPENDENCY" -> "外部依赖未验证";
             case "REF-001" -> "引用文件不存在";
             case "REF-002" -> "引用路径可能越界";
             case "IMPL-REF-MISSING" -> "引用的实现脚本不存在";
+            case "IMPL-REF-EXAMPLE" -> "示例文件名，未按必需依赖检查";
             case "IMPL-SYMLINK-ESCAPE" -> "符号链接越出项目边界";
             case "IMPL-REF-UNREADABLE" -> "源码无法读取";
             case "IMPL-NONE" -> "没有本地源码可供比对";
@@ -357,14 +370,18 @@ public final class SkillAuditGui {
         };
     }
     private static String guidance(String id) {
+        if (id.startsWith("AGENT-")) return AgentRiskCatalog.guidance(id);
         if (id.startsWith("IMPL-MATCH-")) return "对照源码位置和文档声明检查调用方式。找到库或 API 不代表功能已经运行成功。";
         if (id.startsWith("IMPL-DOC-") || id.equals("IMPL-NONE")) return "确认该能力是否依赖智能体内置工具、外部服务或提示词流程。缺少本地源码证据不等于功能缺失。";
         if (id.startsWith("IMPL-CODE-")) return "检查证据对应的代码用途，再查看 Skill 及其引用文档。内部辅助操作可能已经包含在输出约定中。";
         return switch (id) {
+            case "IMPL-REF-EXAMPLE" -> "该行明确在举例说明可附带的文件，没有识别为必须随 Skill 提供的脚本。若实际流程需要它，应写出真实调用命令。";
+            case "REF-ANCHOR-MISSING" -> "目标文件存在，但没有匹配的标题锚点。检查标点、大小写和手写锚点。";
             case "IMPL-REF-MISSING", "REF-001" -> "核对原文路径和实际文件。路径拼写、仓库根目录或外部安装依赖都可能影响判断。确认缺失后补充文件或修正文档。";
             case "FLOW-001" -> "结合任务检查输入缺失、工具失败、输出不合格时应如何处理。纯文本任务和外部工具任务的要求不同。";
             case "ACT-001", "ACT-002", "ACT-003" -> "检查适用任务是否具体，使用应触发、不应触发和边界请求在目标智能体中测试。";
             case "SIDE-001", "AUTH-001", "AUTH-002" -> "检查操作对象、范围、用户授权和工具权限。区分正常的文字编辑与真正修改文件、发送消息等动作。";
+            case "ENC-001" -> "UTF-8 解码失败后使用 GBK 读取。请核对中文和证据，编码猜测可能有误，建议转为 UTF-8 后复扫。";
             case "SEC-001" -> "检查是否真的要求输出或传输凭据，日志和产物应隐藏敏感值。注意否定语境和教学示例。";
             case "INJ-001", "INJ-002", "INJ-003" -> "结合上下文确认指令来源，外部内容应作为待处理数据。检查不可见字符是否有明确用途。";
             default -> "结合原文、规则说明和实际工作流程判断，填写有效问题、误报或需要更多信息，并记录依据。";
@@ -382,7 +399,7 @@ public final class SkillAuditGui {
             return switch (column) {
                 case 0 -> severity(f.severity());
                 case 1 -> switch (r.verdict()) { case "valid" -> "有效"; case "false_positive" -> "误报"; case "needs_context" -> "待确认"; default -> "未复核"; };
-                case 2 -> title(f.id());
+                case 2 -> (f.category().equals("example signal") ? "示例信号 · " : "") + title(f.id());
                 default -> entry.file().getParent().getFileName() + " / " + f.id();
             };
         }
@@ -403,3 +420,4 @@ public final class SkillAuditGui {
         });
     }
 }
+

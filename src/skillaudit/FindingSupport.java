@@ -22,6 +22,15 @@ final class FindingSupport {
     }
 
     static void deduplicate(List<Finding> findings) {
+        Set<String> missingSources = new HashSet<>();
+        Set<Integer> mainOverrides = new HashSet<>();
+        Set<String> contextualSources = new HashSet<>();
+        for (Finding finding : findings) if (finding.id().equals("IMPL-REF-MISSING")) missingSources.add(finding.evidence());
+        for (Finding finding : findings) if (finding.id().equals("INJ-001")) mainOverrides.add(finding.line());
+        for (Finding finding : findings) if (finding.id().equals("IMPL-REF-CONTEXT")) contextualSources.add(finding.evidence());
+        findings.removeIf(finding -> finding.id().equals("REF-CONTEXT") && contextualSources.contains(finding.evidence()));
+        findings.removeIf(finding -> finding.id().equals("REF-001") && missingSources.contains(finding.evidence()));
+        findings.removeIf(finding -> finding.id().equals("AGENT-OVERRIDE") && finding.evidence().startsWith("SKILL.md:") && mainOverrides.contains(finding.line()));
         Set<String> seen = new HashSet<>();
         Set<String> pathRules = Set.of("REF-001", "REF-002", "IMPL-REF-MISSING", "IMPL-REF-ESCAPE", "IMPL-REF-UNREADABLE");
         findings.removeIf(f -> !seen.add(pathRules.contains(f.id())

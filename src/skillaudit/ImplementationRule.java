@@ -35,17 +35,23 @@ final class ImplementationRule implements AuditRule {
         String skillText = document.text();
         Path skillDir = document.baseDir();
         List<Path> sources = new ArrayList<>();
+        int[] sourceEntries = {0};
         try {
             Files.walkFileTree(skillDir, EnumSet.noneOf(FileVisitOption.class), 6, new SimpleFileVisitor<>() {
                 @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (!ScanBudget.visit(dir)) { FindingSupport.add(out, "SCAN-IMPL-LIMIT", Severity.INFO, "scan completeness", 1, dir.toString(), "扫描任务目录项总预算耗尽。", "缩小扫描范围后复扫。", 1); return FileVisitResult.TERMINATE; }
+                    if (++sourceEntries[0] > 4096) { FindingSupport.add(out, "SCAN-IMPL-LIMIT", Severity.INFO, "scan completeness", 1, dir.toString(), "源码比较目录项超过 4096，剩余范围未检查。", "缩小扫描范围后复扫。", 1); return FileVisitResult.TERMINATE; }
                     if (!dir.equals(skillDir) && (RulePatterns.IGNORED_SOURCE_DIRS.contains(dir.getFileName().toString().toLowerCase(Locale.ROOT))
                         || Files.isRegularFile(dir.resolve("SKILL.md")))) return FileVisitResult.SKIP_SUBTREE;
                     return FileVisitResult.CONTINUE;
                 }
                 @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (!ScanBudget.visit(file)) { FindingSupport.add(out, "SCAN-IMPL-LIMIT", Severity.INFO, "scan completeness", 1, file.toString(), "扫描任务目录项总预算耗尽。", "缩小扫描范围后复扫。", 1); return FileVisitResult.TERMINATE; }
+                    if (++sourceEntries[0] > 4096) { FindingSupport.add(out, "SCAN-IMPL-LIMIT", Severity.INFO, "scan completeness", 1, file.toString(), "源码比较目录项超过 4096，剩余范围未检查。", "缩小扫描范围后复扫。", 1); return FileVisitResult.TERMINATE; }
                     if (Files.isSymbolicLink(file)) SkillPaths.checkSkillSymlink(skillDir, file, out);
                     else if (attrs.isRegularFile() && RulePatterns.SOURCE_EXTENSIONS.contains(SkillPaths.extension(file)) && !file.getFileName().toString().contains(".min.")) {
-                        if (attrs.size() <= 1_000_000) sources.add(file.toAbsolutePath().normalize());
+                        if (attrs.size() <= 1_000_000 && sources.size() < 256) sources.add(file.toAbsolutePath().normalize());
+                        else if (attrs.size() <= 1_000_000) FindingSupport.add(out, "SCAN-IMPL-LIMIT", Severity.INFO, "scan completeness", 1, file.toString(), "源码文件数量超过 256。", "缩小扫描范围后复扫。", 1);
                         else FindingSupport.add(out, "IMPL-SOURCE-SKIPPED", Severity.INFO, "implementation comparison", 1, skillDir.relativize(file).toString(),
                             "This source exceeds the scan size limit and was not compared.", "Inspect the source manually before drawing a capability conclusion.", .99);
                     }
@@ -58,24 +64,61 @@ final class ImplementationRule implements AuditRule {
             return;
         }
 
-        Matcher refs = RulePatterns.IMPLEMENTATION_REF.matcher(skillText);
-        while (refs.find()) {
-            String ref = refs.group();
-            Path resolved = SkillPaths.resolveImplementationReference(skillDir, ref);
-            if (resolved == null) {
-                FindingSupport.add(out, "IMPL-REF-MISSING", Severity.HIGH, "implementation reference", FindingSupport.lineOf(skillText, refs.start()), ref,
+        for (PathReferences.Reference reference : PathReferences.implementations(skillText)) {
+            String ref = reference.path();
+            if (ref.startsWith("$")) {
+                var variable = PathReferences.resolveVariable(ref, skillText, skillDir, System.getenv());
+                String status = variable.status();
+                if (status.equals("exists")) {
+                    if (!variable.path().startsWith(skillDir.toAbsolutePath().normalize())) FindingSupport.add(out, "SCAN-THREAT-SHARED", Severity.INFO, "scan completeness", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                        "环境变量引用的项目内共享源码未纳入危险检测。", "单独审查该文件，不要将路径检查或摘要视为危险检测。", 1);
+                    continue;
+                }
+                if (status.equals("missing")) {
+                    FindingSupport.add(out, "IMPL-REF-MISSING", Severity.HIGH, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                        "环境变量路径已在项目边界内解析，但对应实现文件不存在。", "核对变量配置、脚本路径和发布包。", .88);
+                    continue;
+                }
+                FindingSupport.add(out, "IMPL-REF-UNVERIFIED", Severity.INFO, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                    "路径包含环境变量，当前未解析或检查该外部位置，不能据此认定文件缺失。",
+                    "确认变量值和依赖来源，在授权范围内检查文件及其内容。", .95);
+                continue;
+            }
+            if (ReferenceContext.illustrative(skillText, reference.offset())) {
+                FindingSupport.add(out, "IMPL-REF-EXAMPLE", Severity.INFO, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                    "该路径带有明确的同一行示例标记，未将其作为当前 Skill 的必要实现依赖。",
+                    "若实际流程确实调用此脚本，请明确写出调用命令或必要依赖，不要仅把它列作文件名示例。", .85);
+                continue;
+            }
+            String kind = ReferenceContext.nonRequiredKind(skillText, reference);
+            if (!kind.isEmpty()) {
+                FindingSupport.add(out, "IMPL-REF-CONTEXT", Severity.INFO, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                    "该行将引用标为 " + kind + "，未作为必需的实现文件检查。",
+                    "实际执行时仍须核对依赖来源、存在性与授权范围。", .72);
+                continue;
+            }
+            Path resolved = SkillPaths.resolveReference(skillDir, ref, false, skillText);
+            if (resolved == null && PathReferences.externalDependency(skillText, ref)) {
+                FindingSupport.add(out, "IMPL-EXTERNAL-DEPENDENCY", Severity.INFO, "external dependency", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                    "声明的外部工具依赖在当前扫描目录中未找到，未检查用户安装目录。",
+                    "核对依赖名称、安装位置、版本与来源后复测。这条信息不能证明依赖已经安装或安全。", .85);
+            } else if (resolved == null) {
+                FindingSupport.add(out, "IMPL-REF-MISSING", Severity.HIGH, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
                     "SKILL.md names an implementation file that was not found relative to the Skill directory or its containing project roots.", "Add the named file or correct the documented command/path. If the command comes from an installed external tool, document that dependency explicitly.", .88);
             } else if (SkillPaths.isOutsideProjectRoot(skillDir, resolved)) {
-                FindingSupport.add(out, "IMPL-SYMLINK-ESCAPE", Severity.HIGH, "implementation boundary", FindingSupport.lineOf(skillText, refs.start()), ref + " -> " + resolved.toAbsolutePath().normalize(),
+                FindingSupport.add(out, "IMPL-SYMLINK-ESCAPE", Severity.HIGH, "implementation boundary", FindingSupport.lineOf(skillText, reference.offset()), ref + " -> " + resolved.toAbsolutePath().normalize(),
                     "The referenced implementation resolves outside the detected project root and is not inspected as source code.",
                     "Keep referenced implementation files inside the project or review and document the external dependency separately.", .88);
             } else if (RulePatterns.SOURCE_EXTENSIONS.contains(SkillPaths.extension(resolved)) && !sources.contains(resolved)) {
+                if (!resolved.toAbsolutePath().normalize().startsWith(skillDir.toAbsolutePath().normalize()))
+                    FindingSupport.add(out, "SCAN-THREAT-SHARED", Severity.INFO, "scan completeness", FindingSupport.lineOf(skillText, reference.offset()), ref,
+                        "项目内共享源码可能用于能力比较，但当前危险检测未扫描该文件。", "单独检查该源码，不要将摘要或能力比较视为危险检测。", 1);
                 try {
-                    if (Files.size(resolved) <= 1_000_000) sources.add(resolved);
-                    else FindingSupport.add(out, "IMPL-REF-UNREADABLE", Severity.MEDIUM, "implementation reference", FindingSupport.lineOf(skillText, refs.start()), ref,
+                    if (Files.size(resolved) <= 1_000_000 && sources.size() < 256) sources.add(resolved);
+                    else FindingSupport.add(out, "IMPL-REF-UNREADABLE", Severity.MEDIUM, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
                         "The referenced source exists but exceeds the scan size limit.", "Inspect the referenced file manually or adjust the scan limits.", .90);
                 } catch (IOException e) {
-                    FindingSupport.add(out, "IMPL-REF-UNREADABLE", Severity.MEDIUM, "implementation reference", FindingSupport.lineOf(skillText, refs.start()), ref,
+                    FindingSupport.add(out, "IMPL-REF-UNREADABLE", Severity.MEDIUM, "implementation reference", FindingSupport.lineOf(skillText, reference.offset()), ref,
                         "The referenced source exists but could not be read.", "Check file permissions and inspect the source manually.", .90);
                 }
             }
@@ -89,8 +132,12 @@ final class ImplementationRule implements AuditRule {
         }
 
         Map<Path, SourceText> sourceContents = new LinkedHashMap<>();
+        long sourceBudget = 16L * 1024 * 1024;
         for (Path source : sources) {
             try {
+                long size = Files.size(source);
+                if (size > sourceBudget) { FindingSupport.add(out, "SCAN-IMPL-LIMIT", Severity.INFO, "scan completeness", 1, source.toString(), "源码比较总字节预算不足，文件大小=" + size + "，剩余=" + sourceBudget, "缩小扫描范围后复扫。", 1); continue; }
+                sourceBudget -= size;
                 String sourceText = AuditFiles.readBounded(source, 1_000_000);
                 sourceContents.put(source, new SourceText(sourceText.split("\\R", -1), implementationCode(sourceText, SkillPaths.extension(source)).split("\\R", -1)));
                 FindingSupport.checkHiddenUnicode(sourceText, skillDir.relativize(source).toString(), out);
@@ -135,18 +182,19 @@ final class ImplementationRule implements AuditRule {
             String text = queue.remove(file);
             if (!visited.add(file)) continue;
             Set<String> refs = new LinkedHashSet<>();
-            Matcher link = RulePatterns.LINK.matcher(text);
-            while (link.find()) {
-                String ref = link.group(1) != null ? link.group(1) : link.group(2);
+            for (PathReferences.Reference link : MarkdownReferences.read(text)) {
+                String ref = PathReferences.linkTarget(link.path()).path();
                 if (ref.toLowerCase(Locale.ROOT).endsWith(".md")) refs.add(ref);
             }
             Matcher ref = RulePatterns.DOCUMENTATION_REF.matcher(text);
             while (ref.find()) refs.add(ref.group());
             for (String name : refs) {
                 if (documents.size() >= 24) break;
-                if (name.contains(":") || name.contains("${") || name.matches(".*[<>*?{}\\[\\]].*")) continue;
-                Path resolved = SkillPaths.resolveImplementationReference(file.getParent(), name);
-                if (resolved == null) resolved = SkillPaths.resolveImplementationReference(skillDir, name);
+                if (name.contains(":") || PathReferences.placeholder(name) || name.replace("<SKILL_ROOT>", "").replace("<PROJECT_ROOT>", "").matches(".*[<>*?{}\\[\\]].*")) continue;
+                boolean symbolicRoot = name.startsWith("<SKILL_ROOT>/") || name.startsWith("<PROJECT_ROOT>/");
+                Path resolved = symbolicRoot ? SkillPaths.resolveReference(skillDir, name, false, skillText)
+                    : SkillPaths.resolveImplementationReference(file.getParent(), name);
+                if (resolved == null && !symbolicRoot) resolved = SkillPaths.resolveImplementationReference(skillDir, name);
                 if (resolved == null || visited.contains(resolved) || queue.containsKey(resolved) || SkillPaths.isOutsideProjectRoot(skillDir, resolved)) continue;
                 try {
                     long size = Files.size(resolved);

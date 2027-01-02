@@ -10,6 +10,7 @@ final class JsonReportWriter implements ReportWriter {
             .append(TextFormats.json(AuditConfig.RULE_VERSION)).append(",\n  \"scan_status\": ")
             .append(TextFormats.json(ScanService.incompleteCount(results) == 0 ? "completed" : "partial"))
             .append(",\n  \"incomplete_count\": ").append(ScanService.incompleteCount(results))
+            .append(",\n  \"sample_inventory\": ").append(SampleInventory.json(results))
             .append(",\n  \"results\": [\n");
         for (int i = 0; i < results.size(); i++) {
             SkillFile r = results.get(i);
@@ -22,7 +23,7 @@ final class JsonReportWriter implements ReportWriter {
                     .append(",\"line\":").append(f.line()).append(",\"evidence\": ").append(TextFormats.json(f.evidence())).append(",\"risk\":").append(TextFormats.json(f.risk()))
                     .append(",\"recommendation\":").append(TextFormats.json(f.recommendation())).append(",\"confidence\":").append(String.format(Locale.ROOT, "%.2f", f.confidence()))
                     .append(",\"coverage_status\":");
-                String coverage = FindingClassification.coverageStatus(f.id());
+                String coverage = FindingClassification.coverageStatus(f);
                 b.append(coverage.isBlank() ? "null" : TextFormats.json(coverage));
                 ReviewState review = ReviewRepository.reviewFor(r, f);
                 if (review.verdict().isBlank()) b.append(",\"review\":null");
@@ -30,7 +31,13 @@ final class JsonReportWriter implements ReportWriter {
                     .append(",\"reason\":").append(TextFormats.json(review.reason())).append(",\"follow_up\":").append(TextFormats.json(review.followUp())).append("}");
                 b.append("}");
             }
-            b.append("]}").append(i + 1 < results.size() ? "," : "").append("\n");
+            b.append("],\"related_files\":{");
+            boolean firstRelated=true;
+            for(var entry:new TreeMap<>(r.relatedFiles()).entrySet()) {
+                if(!firstRelated)b.append(',');firstRelated=false;
+                b.append(TextFormats.json(entry.getKey())).append(':').append(TextFormats.json(entry.getValue()));
+            }
+            b.append("}}").append(i + 1 < results.size() ? "," : "").append("\n");
         }
         return b.append("  ]\n}\n").toString();
     }

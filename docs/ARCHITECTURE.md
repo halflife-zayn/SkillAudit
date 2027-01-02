@@ -1,6 +1,6 @@
 # 面向对象结构说明
 
-本轮保留 Java 21、标准库和现有规则行为，采用 `src/skillaudit` 源码目录与明确的 `skillaudit` 包。当前规模使用单一业务包，内部服务采用包级可见性，CLI、GUI 和数据记录保留公开入口。后续需要作为第三方 Java 库集成时，再设计稳定的公共 API 和更细的包边界。
+项目使用 Java 21 和标准库，采用 `src/skillaudit` 源码目录与明确的 `skillaudit` 包。当前规模使用单一业务包，内部服务采用包级可见性，CLI、GUI 和数据记录保留公开入口。后续需要作为第三方 Java 库集成时，再设计稳定的公共 API 和更细的包边界。
 
 ## 调用关系
 
@@ -17,6 +17,10 @@ classDiagram
     AuditRule <|.. DocumentRule
     AuditRule <|.. ReferenceRule
     AuditRule <|.. ImplementationRule
+    AuditRule <|.. AgentThreatRule
+    AgentThreatRule --> AgentRiskCatalog
+    AgentThreatRule --> ThreatInputReader
+    AgentThreatRule --> ThreatText
     ReportService --> ReportWriter
     ReportWriter <|.. MarkdownReportWriter
     ReportWriter <|.. JsonReportWriter
@@ -35,8 +39,14 @@ classDiagram
 | DocumentRule | 元数据、正文指令、授权、失败条件 |
 | ReferenceRule | 本地引用存在性与路径检查 |
 | ImplementationRule | 脚本引用和文档、源码能力比对 |
+| AgentThreatRule | 文档、源码、配置中的智能体危险线索 |
+| AgentRiskCatalog | 规则编号、范围、模式、中文说明与建议 |
+| ThreatInputReader | 本地关联输入有界读取、媒体提示与范围声明 |
+| ThreatText | 有限语境处理、注释剥离与配置指令字段提取 |
+| ReferenceContext | 示意路径与实际运行依赖的语境分类 |
 | AuthorizationContext | 文档章节和操作授权的关联 |
 | ReviewRepository | CSV 复核读取、匹配、失效判断与统计 |
+| RelatedFiles | 有界收集关联文件摘要，编码 CSV 快照与解析旧快照 |
 | ReportService | 选择报告格式，保护被审查文件，保存报告 |
 | ReportWriter | 定义报告输出的统一方法 |
 | MarkdownReportWriter、JsonReportWriter、CsvReportWriter | 分别实现三种报告格式 |
@@ -91,4 +101,25 @@ Linux/macOS 使用 `sh scripts/build.sh` 和 `sh scripts/test.sh`。GUI 测试�
 
 原自检、37 项可靠性回归、12 项对象组合与封装检查，以及真实 Swing 窗口测试均已通过。同批 52 个 Skill 的 124 条记录与重构前 JSON 逐字相同。规则版本保持 0.4，避免仅因类拆分使历史复核失效。
 
-本轮集中调整结构，扫描能力和资源限制沿用 0.4。复杂授权语义、脚本变化的复核失效、扫描取消和自动保存仍需后续实现。GUI 目前继续集中在一个窗口类中，可以在界面功能继续增加时再拆分控制器和面板。项目报告尚未随本轮类结构重写。
+本轮集中调整结构，扫描能力和资源限制沿用 0.4。复杂授权语义、脚本变化的复核失效、扫描取消和自动保存仍需后续实现。GUI 目前继续集中在一个窗口类中，可以在界面功能继续增加时再拆分控制器和面板。课程报告已按当前服务、规则接口和报告策略结构更新。
+
+
+## 0.5 输入修复
+
+DocumentRule 与 AuthorizationContext 共享 MarkdownSupport.fencedLines，副作用及其授权告警跳过反引号和波浪号围栏。注入及隐藏字符检查继续读取围栏内容。该处理不证明代码块中的命令安全，明确要求执行的代码块仍需人工核对。
+
+主 SKILL.md 严格 UTF-8 失败后尝试严格 GBK，保留原字节读取上限，并追加 ENC-001 信息记录。解码成功不能确认原始编码，需核对中文后建议转成 UTF-8。源码、引用文档和复核 CSV 继续采用 UTF-8。两种解码均失败时仍标记部分扫描。
+
+规则行为变化后版本升至 0.5，导入 0.4 复核时会转为待确认。新增19项输入回归，测试入口仍使用标准库断言辅助方法，尚未迁移JUnit。发布目录工作流新增Linux的Xvfb GUI测试步骤，本地真实桌面通过，远程CI待运行验证。
+
+## 0.6 扩展
+
+新增规则实现沿用AuditRule接口，CLI和GUI共用引擎。规则目录、输入读取和文本语境分别封装，避免将新规则继续堆入DocumentRule。MarkdownSupport共用围栏状态与语言信息。新增规则会明确标记检查范围与部分完成。完整风险映射见[THREAT-COVERAGE.md](THREAT-COVERAGE.md)。本轮未修改课程Word报告和答辩PPT，其中的0.5及更早测试数字属于旧版。
+
+## 0.6.1 语境与路径职责
+
+SignalContext 负责明确静态演示的分类，PathReferences 提取完整路径并区分参数、占位符与外部依赖，SkillPaths 负责路径作用域与包边界。FindingClassification 同时接收完整 Finding，使 JSON、CSV、Markdown 和界面使用一致的示例证据状态。SampleInventory 只统计主文档摘要的精确重复，不跳过重复包的扫描。新增回归测试和带标签开发评测均使用 Java 标准库。
+
+## 0.6.2 链接与可执行围栏
+
+MarkdownReferences 负责本地行内链接的逐字符解析，PathReferences.linkTarget 分离查询参数和锚点，ReferenceRule 分别检查文件边界与标题锚点。ExecutableActions 识别可执行围栏内的删除、变更型网络请求、部署和部分配置变更，并排除读取命令、打印字符串和注释。AuthorizationContext 接收激活描述，关联同类操作授权，同时单独核对生产部署条件。以上属于有界静态词法检查，没有执行目标程序。
